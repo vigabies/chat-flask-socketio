@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chat em Tempo Real</title>
+  <style>
+    :root {
+      --bg: #f4f5f7; --surface: #ffffff; --text: #1d2129; --muted: #7a8090;
+      --accent: #5b5bd6; --accent-text: #ffffff; --other: #e8eaf0; --border: #dcdfe6;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14151a; --surface: #1d1f27; --text: #e8eaf0; --muted: #8b90a0;
+        --accent: #7c7cf0; --accent-text: #14151a; --other: #2a2d38; --border: #333745;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .card {
+      width: 100%; max-width: 560px; height: 100%; max-height: 720px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    header {
+      padding: 14px 18px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    header h1 { font-size: 16px; margin: 0; }
+    #online { font-size: 13px; color: var(--muted); }
+    #online::before { content: "●"; color: #3ba55d; margin-right: 6px; }
+    #messages {
+      flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 16px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .msg { max-width: 80%; padding: 8px 12px; border-radius: 12px; background: var(--other); word-wrap: break-word; overflow-wrap: anywhere; }
+    .msg.mine { align-self: flex-end; background: var(--accent); color: var(--accent-text); }
+    .msg .meta { font-size: 11px; opacity: .7; margin-bottom: 2px; display: flex; gap: 8px; }
+    .msg .meta strong { font-weight: 600; }
+    .msg.system { align-self: center; background: none; color: var(--muted); font-size: 12px; padding: 2px; }
+    form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }
+    input {
+      flex: 1; padding: 10px 12px; font-size: 15px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+    input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+    button {
+      padding: 10px 18px; font-size: 15px; border: 0; border-radius: 8px;
+      background: var(--accent); color: var(--accent-text); cursor: pointer; font-weight: 600;
+    }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    #login { padding: 32px 24px; margin: auto; text-align: center; }
+    #login h2 { margin: 0 0 6px; }
+    #login p { color: var(--muted); margin: 0 0 18px; }
+    #login form { border: 0; padding: 0; justify-content: center; }
+    #login input { max-width: 220px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="login">
+      <h2>Chat em Tempo Real</h2>
+      <p>Escolha um nome para entrar</p>
+      <form id="login-form">
+        <input id="username" maxlength="20" placeholder="Seu nome" autocomplete="off" required>
+        <button>Entrar</button>
+      </form>
+    </div>
+
+    <header class="hidden" id="chat-header">
+      <h1>Chat em Tempo Real</h1>
+      <span id="online">0 online</span>
+    </header>
+    <ul id="messages" class="hidden"></ul>
+    <form id="form" class="hidden">
+      <input id="input" maxlength="500" placeholder="Digite uma mensagem..." autocomplete="off">
+      <button id="send" disabled>Enviar</button>
+    </form>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.js"></script>
+  <script>
+    const socket = io();
+    let myName = null;
+
+    const $ = (id) => document.getElementById(id);
+    const messages = $("messages");
+    const input = $("input");
+    const sendBtn = $("send");
+
+    function formatTime(ts) {
+      return new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function addMessage(msg) {
+      const li = document.createElement("li");
+      li.className = "msg";
+
+      if (msg.system) {
+        li.classList.add("system");
+        li.textContent = msg.text;
+      } else {
+        if (msg.user === myName) li.classList.add("mine");
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        const name = document.createElement("strong");
+        name.textContent = msg.user;
+        const time = document.createElement("span");
+        time.textContent = formatTime(msg.timestamp);
+        meta.append(name, time);
+
+        const text = document.createElement("div");
+        text.textContent = msg.text; // textContent evita injeção de HTML (XSS)
+
+        li.append(meta, text);
+      }
+
+      const nearBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
+      messages.appendChild(li);
+      if (nearBottom || msg.user === myName) messages.scrollTop = messages.scrollHeight;
+    }
+
+    $("login-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = $("username").value.trim();
+      if (!name) return;
+      myName = name;
+      socket.emit("join", name);
+      $("login").classList.add("hidden");
+      ["chat-header", "messages", "form"].forEach((id) => $(id).classList.remove("hidden"));
+      input.focus();
+    });
+
+    $("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      socket.emit("message", text);
+      input.value = "";
+      sendBtn.disabled = true;
+    });
+
+    input.addEventListener("input", () => { sendBtn.disabled = !input.value.trim(); });
+
+    socket.on("message", addMessage);
+    socket.on("online", (n) => { $("online").textContent = n + " online"; });
+
+    // Se a conexão cair e voltar, entra de novo automaticamente com o mesmo nome
+    socket.on("connect", () => { if (myName) socket.emit("join", myName); });
+  </script>
+</body>
+</html>
